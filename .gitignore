@@ -1,0 +1,23 @@
+# Local programs, settings and build outputs
+*.exe
+*.bin
+*.ini
+*.tmp
+*.log
+*.bmp
+*.res
+*.obj
+*.zip
+*.pdb
+*.local
+.env*
+/src/*.png
+!/src/preview.png
+/MouseLite-build/
+.zig-cache/
+zig-out/
+__pycache__/
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini

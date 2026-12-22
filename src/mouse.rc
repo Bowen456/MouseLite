@@ -1,0 +1,33 @@
+1 ICON "mouse.ico"
+1 24 "mouse.manifest"
+1 VERSIONINFO
+FILEVERSION 1,9,11,0
+PRODUCTVERSION 1,9,11,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904b0"
+  BEGIN
+   VALUE "FileDescription", "MouseLite"
+   VALUE "FileVersion", "1.9.11"
+   VALUE "ProductName", "MouseLite"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END
+#pragma code_page(65001)
+2 DIALOGEX 0,0,215,84
+STYLE 0x80C808C0
+CAPTION "重命名扩展键"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+ LTEXT "按键名称", 101, 10, 7, 195, 13
+ EDITTEXT 102, 10, 23, 195, 16, 0x00810080
+ DEFPUSHBUTTON "确定", 1, 103, 56, 48, 18
+ PUSHBUTTON "取消", 2, 157, 56, 48, 18
+END
