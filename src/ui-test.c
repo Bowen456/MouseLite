@@ -15,6 +15,9 @@ static UINT recordKeys(UINT n,INPUT *values,int size){
 }
 #define SendInput recordKeys
 #define GetAsyncKeyState(v) 0
+// Simulate modifiers too, so a real key held during the test cannot alter a recording.
+static int testModifier;
+#define GetKeyState(v) ((v)==testModifier?-32768:0)
 unsigned mockOutput;
 #include "main.c"
 #undef WinMain
@@ -22,7 +25,14 @@ unsigned mockOutput;
 #define VERIFY(x) do{if(!(x))ExitProcess(__LINE__);}while(0)
 // Exercise the real device menu and command handler without opening a modal popup.
 static int menuChoice=-1;
+static void verifyLayoutRow(BOOL visible){
+    for(int i=STYLE0;i<LINK0;i++){
+        VERIFY(!!IsWindowVisible(child[i])==visible);
+        VERIFY(!!IsWindowEnabled(child[i])==visible);
+    }
+}
 static int chooseMenuItem(HMENU menu){
+
     int count=0;
     for(int d=1;d<SLOTS;d++)if(dev[d].handle){
         VERIFY(GetMenuItemID(menu,count++)==(UINT)d+1);
@@ -37,6 +47,28 @@ static int chooseMenuItem(HMENU menu){
     int id=menuChoice?menuChoice+1:0;
     menuChoice=-1;
     return id;
+}
+static int settingIndex(int code){
+    for(int i=0;i<rowCount;i++)if(rows[i].code==code)return i;
+    return -1;
+}
+static void clickSetting(int code){
+    int i=settingIndex(code);VERIFY(i>=0);
+    RECT r;VERIFY(SendMessageW(actionList,LB_GETITEMRECT,i,(LPARAM)&r)!=LB_ERR);
+    LPARAM pt=MAKELPARAM(px(22),(r.top+r.bottom)/2);
+    SendMessageW(actionList,WM_LBUTTONDOWN,MK_LBUTTON,pt);
+    SendMessageW(actionList,WM_LBUTTONUP,0,pt);
+}
+static void changeLayout(int id){
+    clickSetting(PAGE_LAYOUT);VERIFY(settingsPage==PAGE_LAYOUT);
+    for(int i=MODEL_MENU;i<STYLE_MENU+4;i++){
+        int k=settingIndex(i);VERIFY(k>=0);
+        VERIFY(!!(rows[k].flags&MF_CHECKED)==(layoutItem[selected]==i));
+    }
+    if(!id)SendMessageW(closePanel,BM_CLICK,0,0);
+    else clickSetting(id);
+    VERIFY(!settingsPage);
+    verifyLayoutRow(FALSE);
 }
 static void dropdown(int d){
     menuChoice=d;
@@ -65,8 +97,11 @@ static void input(int d,USHORT f,SHORT delta,BOOL zone){
     rawButtons(d,&m,zone,0);
 }
 static void CALLBACK fillName(HWND w,UINT msg,UINT_PTR id,DWORD time){
-    (void)w;(void)msg;(void)time;KillTimer(NULL,id);
+    (void)w;(void)msg;(void)time;
     HWND dlg=GetLastActivePopup(window);
+    static int retries;
+    if((!dlg || dlg==window || !GetDlgItem(dlg,102)) && retries++<12)return;
+    retries=0;KillTimer(NULL,id);
     VERIFY(dlg && dlg!=window && GetDlgItem(dlg,102));
     WCHAR s[100];GetWindowTextW(dlg,s,100);VERIFY(!lstrcmpW(s,L"重命名扩展键"));
     VERIFY(SendDlgItemMessageW(dlg,102,EM_GETLIMITTEXT,0,0)==16);
@@ -75,8 +110,11 @@ static void CALLBACK fillName(HWND w,UINT msg,UINT_PTR id,DWORD time){
 }
 static LPCWSTR inputAlias;
 static void CALLBACK fillAlias(HWND w,UINT msg,UINT_PTR id,DWORD time){
-    (void)w;(void)msg;(void)time;KillTimer(NULL,id);
+    (void)w;(void)msg;(void)time;
     HWND dlg=GetLastActivePopup(window);
+    static int retries;
+    if((!dlg || dlg==window || !GetDlgItem(dlg,102)) && retries++<12)return;
+    retries=0;KillTimer(NULL,id);
     VERIFY(dlg && dlg!=window && GetDlgItem(dlg,102));
     WCHAR s[100];GetWindowTextW(dlg,s,100);VERIFY(wcsstr(s,L"修改鼠标名称"));
     VERIFY(SendDlgItemMessageW(dlg,102,EM_GETLIMITTEXT,0,0)==24);
@@ -133,7 +171,7 @@ static void clickPad(int x,int y,BOOL right){
     SendMessageW(window,right?WM_RBUTTONUP:WM_LBUTTONUP,0,pos);
 }
 static void checkPlacement(void){
-    command(STYLE0+2);command(CLEAR);
+    command(STYLE_MENU+2);command(CLEAR);
     BYTE signal[20]={0x11,2,0x0a,0,0,0xc3};
     for(int pass=0;pass<2;pass++){
         Layout v={0};v.n=2;
@@ -200,7 +238,7 @@ static void checkPlacement(void){
 static void checkLayout(void){
     if(!testOnly)command(TEST);command(EDITLAY);
     VERIFY(arranging && draft.n==5 && shown==1);
-    VERIFY(!IsWindowEnabled(child[MORE]));
+    VERIFY(!IsWindowEnabled(actionList) && !IsWindowEnabled(searchBox));
     input(2,RI_MOUSE_LEFT_BUTTON_DOWN,0,TRUE);VERIFY(selected==1 && shown==1);
     dragBadge(0,145,369,TRUE);VERIFY(!draft.badges[0].x);
     dragBadge(0,-100,798,FALSE);
@@ -246,7 +284,7 @@ static void checkLayout(void){
     SetWindowTextW(searchBox,L"复制");VERIFY(rowCount==1 && rows[0].code==257+'C');
     SendMessageW(actionList,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(px(22),px(17)));
     SendMessageW(actionList,WM_LBUTTONUP,0,MAKELPARAM(px(22),px(17)));
-    VERIFY(drawer<0 && map[0]==256+'C' && IsWindowVisible(child[HIDE]));
+    VERIFY(drawer<0 && map[0]==256+'C' && settingIndex(HIDE)>=0);
     command(KEYCMD+COUNT);VERIFY(drawer==COUNT);
     VERIFY(rows[4].code==257+'C' && rows[5].code==257+'V' && rows[6].code==257+'X');
     VERIFY(rows[7].code==SCREEN_CLIP+1 && !lstrcmpW(rows[7].text,L"截图    Win + Shift + S"));
@@ -347,6 +385,8 @@ static void checkAutoDisable(void){
     VERIFY(!startupChecks && WaitForSingleObject(logiSession.ready,3000)==WAIT_OBJECT_0);
     logiSession.since=GetTickCount()-1500;optionsTick();
     VERIFY(directSides && fakeStops==2 && logiSession.state==OP_ON);
+    int toggle=settingIndex(LOGI_TOGGLE);
+    VERIFY(toggle>=0 && (rows[toggle].flags&MF_CHECKED) && (rows[toggle].flags&ROW_SWITCH));
     command(LOGI_TOGGLE);finishHelper();
     VERIFY(!readAutoDisable() && !autoDisable && fakeStarts==2);
     scheduleOptions();SendMessageW(window,WM_TIMER,9,0);
@@ -363,15 +403,57 @@ static void checkAutoDisable(void){
     for(int i=0;i<31;i++)startOptions(TRUE);
     VERIFY(!startupChecks && !logiSession.helper && fakeStarts==2 && fakeStops==2);
     command(LOGI_FORGET);fakeService=SERVICE_RUNNING;
-    WCHAR receiver[32];
-    GetPrivateProfileStringW(L"OptionsPlus",L"Receiver",L"",receiver,ARRAYSIZE(receiver),relayFile);
-    VERIFY(!lstrcmpW(receiver,L"unchanged"));
+    WCHAR other[32];
+    GetPrivateProfileStringW(L"OptionsPlus",L"OtherSetting",L"",other,ARRAYSIZE(other),optionsFile);
+    VERIFY(!lstrcmpW(other,L"unchanged"));
     fakeStarts=fakeStops=0;
+}
+static void checkMaster3S(void){
+    int d=1;pickDevice(d);
+    Device saved=dev[d],other=dev[2];Extension original=ext[d],second=ext[2];
+    int oldModel=model[d],oldShape=shape[d],oldChoice=choice[d],oldItem=layoutItem[d];
+    ZeroMemory(&ext[d],sizeof ext[d]);ZeroMemory(&ext[2],sizeof ext[2]);
+    dev[d].logiPid=0xc548;lstrcpyW(dev[d].alias,L"MX Master 3S");
+    dev[2].logiPid=0xc52b;ext[2].layout.n=1;
+    ext[2].layout.items[0]=(Binding){M720_SOURCE,256+'X'};
+    readModel(d,10+MASTER3S);
+    Layout *v=&ext[d].layout;
+    VERIFY(v->n==1 && v->items[0].source==MX_SOURCE);
+    ext[d].presetOnly=FALSE;ext[d].savedLayout=TRUE;
+    v->items[0]=(Binding){LOGIKEY|0xc4,VK_F7};
+    v->items[1]=(Binding){MX_SOURCE,256+'X'};v->n=2;
+    readModel(d,6);update(L"");command(CLEAR);
+    VERIFY(model[d]==MASTER3S && fixedMode() && slotCount()==1 && slotPoint(0).x==185);
+    VERIFY(v->n==1 && findSource(d,MX_SOURCE)==0 && ext[d].hiddenMode.op==VK_F7);
+    VERIFY(hitHome((POINT){hx(254),hy(296)})<0);
+    WCHAR name[100],desc[100];extraLabel(0,name,desc);
+    VERIFY(!lstrcmpW(name,L"拇指按钮") && !lstrcmpW(desc,L"剪切"));
+    verifyLayoutRow(FALSE);screenshot(L"mx3s.bmp");
+    directSides=TRUE;extraLogi=TRUE;keyCount=0;mockOutput=0;
+    VERIFY(gestureWanted(1,FALSE) && gestureWanted(2,FALSE) && receiverGesture(1)!=receiverGesture(2));
+    BYTE report[20]={17,1,9,0,0,0xc4};
+    logiEvent(d,report,20,TRUE);VERIFY(!pendingSource && !mockOutput && !ext[d].logiGroup);
+    if(!testOnly)command(TEST);
+    for(int i=0;i<2;i++){
+        report[5]=MX_CID;logiEvent(d,report,20,TRUE);VERIFY(dev[d].meter.pressed&(1u<<KEYS));
+        report[5]=0;logiEvent(d,report,20,TRUE);VERIFY(dev[d].meter.completed&(1u<<KEYS));
+    }
+    VERIFY(!mockOutput && !keyCount && !pendingSource);
+    command(TEST);report[5]=MX_CID;logiEvent(d,report,20,FALSE);VERIFY(mockOutput==256+'X');
+    mockOutput=0;logiEvent(d,report,20,FALSE);VERIFY(!mockOutput);
+    report[5]=0;logiEvent(d,report,20,FALSE);
+    directSides=FALSE;VERIFY(!gestureWanted(d,TRUE));
+    readModel(d,10+MASTER3);VERIFY(!fixedMode() && v->n==2 && v->items[1].op==VK_F7);
+    dev[d]=saved;ext[d]=original;dev[2]=other;ext[2]=second;
+    model[d]=oldModel;shape[d]=oldShape;choice[d]=oldChoice;layoutItem[d]=oldItem;
+    syncExtras();update(L"");
+    FILE *f=fopen("devices.txt","a");VERIFY(f);
+    fputs("PASS MX Master 3S C3, dual receivers, locked C4, legacy layout, two test taps, single cut\n",f);fclose(f);
 }
 static void checkM720(void){
     int d=1;pickDevice(d);
     Device saved=dev[d];Extension original=ext[d];
-    int oldModel=model[d],oldShape=shape[d],oldChoice=choice[d];
+    int oldModel=model[d],oldShape=shape[d],oldChoice=choice[d],oldItem=layoutItem[d];
     ZeroMemory(&ext[d],sizeof ext[d]);
     dev[d].logiPid=0xc52b;lstrcpyW(dev[d].alias,L"M720");
     VERIFY(matchModel(L"MX Master 3S")==MASTER3S && matchModel(L"MX Anywhere 3")==ANYWHERE3);
@@ -379,7 +461,7 @@ static void checkM720(void){
     readModel(d,2);update(L"");command(CLEAR);
     VERIFY(fixedMode() && slotCount()==1 && slotPoint(0).x==185 && findSource(d,M720_SOURCE)==0);
     VERIFY(hitHome((POINT){hx(254),hy(296)})<0);
-    screenshot(L"m720.bmp");
+    verifyLayoutRow(FALSE);screenshot(L"m720.bmp");
     directSides=TRUE;VERIFY(gestureWanted(d,TRUE) && !gestureWanted(d,FALSE));
     ext[d].layout.items[0].op=256+'X';ext[d].presetOnly=FALSE;
     ext[d].layout.badges[0].x=186;ext[d].layout.badges[0].y=342;
@@ -396,7 +478,7 @@ static void checkM720(void){
     mockOutput=0;report[5]=0;logiEvent(d,report,20,FALSE);
     paused=TRUE;VERIFY(!gestureWanted(d,TRUE));paused=FALSE;
     directSides=FALSE;VERIFY(!gestureWanted(d,TRUE));
-    dev[d]=saved;ext[d]=original;model[d]=oldModel;shape[d]=oldShape;choice[d]=oldChoice;
+    dev[d]=saved;ext[d]=original;model[d]=oldModel;shape[d]=oldShape;choice[d]=oldChoice;layoutItem[d]=oldItem;
     syncExtras();update(L"");
     FILE *f=fopen("devices.txt","a");VERIFY(f);
     fputs("PASS M720 preset, mechanical mode key, device layouts, thumb test-only and mapped action\n",f);fclose(f);
@@ -494,9 +576,9 @@ static void checkAccess(void){
     fclose(f);
 }
 static void checkOptions(void){
-    VERIFY(GetFullPathNameW(L"preview-optionsplus.ini",ARRAYSIZE(relayFile),relayFile,NULL));
-    VERIFY(WritePrivateProfileStringW(L"OptionsPlus",L"AutoDisable",NULL,relayFile));
-    VERIFY(WritePrivateProfileStringW(L"OptionsPlus",L"Receiver",L"unchanged",relayFile));
+    VERIFY(GetFullPathNameW(L"preview-optionsplus.ini",ARRAYSIZE(optionsFile),optionsFile,NULL));
+    VERIFY(WritePrivateProfileStringW(L"OptionsPlus",L"AutoDisable",NULL,optionsFile));
+    VERIFY(WritePrivateProfileStringW(L"OptionsPlus",L"OtherSetting",L"unchanged",optionsFile));
     fakeService=SERVICE_RUNNING;checkAutoDisable();checkAccess();
     VERIFY(logiSession.state==OP_IDLE && !fakeStops);
     fakeService=SERVICE_STOPPED;command(LOGI_TOGGLE);
@@ -524,7 +606,7 @@ static void checkOptions(void){
     VERIFY(readAutoDisable());
     CloseHandle(h);
     FILE *log=fopen("devices.txt","a");VERIFY(log);
-    fprintf(log,"PASS saved preference, startup retry, uncheck, UAC cancellation, receiver preserved, simulated Options+ stopped, denied, cancelled, fallback, checked menu, reactivation, restore failure and exit recovery\n");fclose(log);
+    fprintf(log,"PASS saved preference, startup retry, uncheck, UAC cancellation, unrelated setting preserved, simulated Options+ stopped, denied, cancelled, fallback, checked menu, reactivation, restore failure and exit recovery\n");fclose(log);
 }
 static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
     (void)w;(void)msg;(void)time;KillTimer(NULL,id);
@@ -563,15 +645,31 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
         dev[d].handle=(HANDLE)(INT_PTR)d;
         profileKey(d==1?L"First mouse":L"Second mouse",dev[d].key);
         wsprintfW(dev[d].name,L"模拟鼠标 %d · #%s",d,dev[d].key+12);
+        VERIFY(WritePrivateProfileStringW(L"layouts",styleKey(d),NULL,styleFile));
+        loadStyle(d);
     }
     VERIFY(WritePrivateProfileStringW(L"view",L"device",L"shared",styleFile));
     restoreSelection();update(L"");VERIFY(selected==1 && shown==1);
     dev[2].handle=NULL;dropdown(0);dropdown(1);VERIFY(selected==1);
     dev[2].handle=(HANDLE)(INT_PTR)2;
     VERIFY(home() && IsWindowVisible(child[LINK0+1]) && !IsWindowVisible(child[LEARN]) && shape[0]==0);
-    screenshot(L"start.bmp");
+    verifyLayoutRow(TRUE);screenshot(L"start.bmp");
+    VERIFY(IsWindowVisible(actionList) && IsWindowVisible(searchBox) && !IsWindowVisible(closePanel));
+    VERIFY(settingIndex(EXITAPP)>=0 && settingIndex(PAUSE)>=0 && settingIndex(LOGI_TOGGLE)>=0);
+    VERIFY(settingIndex(LOGI_ACCESS)>=0);
+    SetWindowTextW(searchBox,L"罗技");VERIFY(rowCount==1 && !rows[0].code);
+    SetWindowTextW(searchBox,L"Options+");VERIFY(rowCount==2 && settingIndex(LOGI_TOGGLE)>=0 && settingIndex(LOGI_ACCESS)>=0);
+    SetWindowTextW(searchBox,L"滚轮");VERIFY(rowCount==1 && rows[0].code==PAGE_WHEEL);
+    clickSetting(PAGE_WHEEL);VERIFY(settingsPage==PAGE_WHEEL && settingIndex(WHEEL_UP)>=0);
+    clickSetting(THUMB_LEFT);VERIFY(dev[1].wheelFlip==2 && !dev[2].wheelFlip && !settingsPage);
+    clickSetting(PAGE_WHEEL);clickSetting(THUMB_RIGHT);VERIFY(!dev[1].wheelFlip);
+    clickSetting(PAUSE);VERIFY(paused);clickSetting(PAUSE);VERIFY(!paused);
+    SetWindowTextW(searchBox,L"没有此设置");VERIFY(rowCount==1 && !rows[0].code);
+    SetWindowTextW(searchBox,L"");
+    clickSetting(PAGE_LAYOUT);screenshot(L"styles.bmp");dropdown(2);
+    VERIFY(!settingsPage && settingIndex(PAGE_WHEEL)>=0);dropdown(1);
     if(!testOnly)command(TEST);
-    screenshot(L"idle.bmp");
+    verifyLayoutRow(FALSE);VERIFY(!IsWindowEnabled(actionList));screenshot(L"idle.bmp");
     checkAliases();
     input(2,RI_MOUSE_RIGHT_BUTTON_DOWN,0,FALSE);VERIFY(!dev[2].meter.pressed);
     input(2,RI_MOUSE_RIGHT_BUTTON_DOWN,0,TRUE);input(2,RI_MOUSE_RIGHT_BUTTON_UP,0,FALSE);
@@ -638,8 +736,6 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
     VERIFY(!logiAlias(1,FALSE) && logiAlias(1,TRUE));
     VERIFY(shown==2 && dev[2].meter.completed==10 && !dev[1].meter.completed);
     active=1;selectMouse(1);shown=1;
-    VERIFY(startRelay(1));relayInput(0,TRUE);VERIFY(dev[1].meter.completed==1 && !pendingRelay);
-    relayInput(1,FALSE);VERIFY(pendingRelay==2);stopRelay();VERIFY(!pendingRelay && !relayDevice);
     command(TEST);VERIFY(!testOnly && selected==1);
     homePress(RIGHT_TEST);VERIFY(drawer<0 && record<0);
     command(KEYCMD+RIGHT_TEST);VERIFY(drawer<0 && record<0);
@@ -650,7 +746,11 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
     input(1,RI_MOUSE_BUTTON_4_DOWN,0,TRUE);
     screenshot(L"mapped.bmp");input(1,RI_MOUSE_BUTTON_4_UP,0,TRUE);
     VERIFY(!testOnly && IsWindowVisible(child[CLEAR]));
-    command(STYLE0+1);command(CLEAR);
+    verifyLayoutRow(TRUE);
+    SendMessageW(child[STYLE0+1],BM_CLICK,0,0);verifyLayoutRow(FALSE);
+    VERIFY(shape[1]==1);
+    SendMessageW(child[STYLE0+3],BM_CLICK,0,0);command(STYLE0+2);
+    VERIFY(shape[1]==1);command(CLEAR);
     for(int pass=0;pass<2;pass++){
         for(int j=0;j<10;j++){
             input(0,RI_MOUSE_MIDDLE_BUTTON_DOWN,0,TRUE);input(0,RI_MOUSE_MIDDLE_BUTTON_UP,0,TRUE);
@@ -663,7 +763,7 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
     }
     command(KEYCMD+2);input(0,RI_MOUSE_MIDDLE_BUTTON_DOWN,0,TRUE);
     VERIFY(drawer==2 && selected==1 && shown==1);hidePanel();
-    command(STYLE0);
+    command(STYLE_MENU);
     command(CLEAR);
     input(1,RI_MOUSE_BUTTON_4_DOWN,0,TRUE);VERIFY(dev[1].meter.pressed==1);
     input(1,RI_MOUSE_BUTTON_4_UP,0,TRUE);VERIFY(dev[1].meter.completed==1);
@@ -673,7 +773,7 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
     command(TEST);command(CLEAR);VERIFY(home() && !dev[1].meter.completed && map[0]==256+'C');
     VERIFY(home() && selected==1);
     for(int k=0;k<4;k++){
-        SendMessageW(child[STYLE0+k],BM_CLICK,0,0);VERIFY(shape[1]==k);
+        changeLayout(STYLE_MENU+k);VERIFY(shape[1]==k);
         shape[1]=-1;loadStyle(1);VERIFY(shape[1]==k && map[0]==256+'C');
         const int counts[]={0,1,2,8};VERIFY(slotCount()==counts[k]);
         for(int i=0;i<4;i++){
@@ -691,15 +791,32 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
         if(k==3)screenshot(L"multi.bmp");
     }
     VERIFY(WritePrivateProfileStringW(L"view",L"device",dev[1].key,styleFile));pickDevice(2);restoreSelection();VERIFY(selected==1);
-    dropdown(2);VERIFY(selected==2 && !shape[2]);dropdown(1);VERIFY(selected==1 && shape[1]==3);
-    command(STYLE0+2);command(KEYCMD+1);VERIFY(drawer==1);screenshot(L"drawer.bmp");hidePanel();
-    command(STYLE0);LPARAM thumb=MAKELPARAM(hx(pin(1).x),hy(pin(1).y));
+    dropdown(2);VERIFY(selected==2 && !shape[2]);verifyLayoutRow(TRUE);
+    SendMessageW(child[STYLE0],BM_CLICK,0,0);verifyLayoutRow(FALSE);
+    loadStyle(2);update(L"");verifyLayoutRow(FALSE);
+    changeLayout(0);VERIFY(shape[2]==0);
+    changeLayout(MODEL_MENU+G305);VERIFY(model[2]==G305);
+    changeLayout(STYLE_MENU);VERIFY(!model[2] && !shape[2]);
+    dropdown(1);VERIFY(selected==1 && shape[1]==3);verifyLayoutRow(FALSE);
+    command(TEST);command(STYLE_MENU);command(MODEL_MENU+M720);
+    VERIFY(shape[1]==3);command(TEST);
+    FILE *layoutReport=fopen("devices.txt","a");VERIFY(layoutReport);
+    fputs("PASS sidebar: search, wheel direction, pause/resume, device switch and return to settings\n",layoutReport);
+    fputs("PASS layout row: first choice, hidden clicks, dropdown, per-device reload, menu, cancel and test lock\n",layoutReport);
+    fclose(layoutReport);
+    command(STYLE_MENU+2);command(KEYCMD+1);VERIFY(drawer==1);screenshot(L"drawer.bmp");hidePanel();
+    command(STYLE_MENU);LPARAM thumb=MAKELPARAM(hx(pin(1).x),hy(pin(1).y));
     simulatedChoice=VK_F6+1;
     SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,thumb);
     SendMessageW(window,WM_LBUTTONUP,0,thumb);
     VERIFY(map[1]==VK_F6 && map[0]==256+'C');
     simulatedChoice=20001;SendMessageW(child[LINK0+1],BM_CLICK,0,0);
-    VERIFY(record==1);capture(VK_F7);VERIFY(map[1]==VK_F7 && record==-1);
+    VERIFY(record==1);
+    capture(VK_F7);
+    VERIFY(map[1]==VK_F7 && record==-1);
+    simulatedChoice=20001;command(LINK0+1);VERIFY(record==1);
+    testModifier=VK_CONTROL;capture(VK_F7);testModifier=0;
+    VERIFY(map[1]==256+VK_F7 && record==-1);
     simulatedChoice=1;command(LINK0+1);VERIFY(!map[1]);command(PAIR);
     for(int i=0;i<4;i++){
         POINT p=arrows[i];LPARAM pos=MAKELPARAM(hx(p.x),hy(p.y));
@@ -710,7 +827,7 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
     }
     setHover(6);screenshot(L"wheel.bmp");setHover(-1);
     for(int i=4;i<8;i++)save(i,0);
-    command(STYLE0);VERIFY(home() && !shape[1]);
+    command(STYLE_MENU);VERIFY(home() && !shape[1]);
     selectMouse(2);save(0,VK_F9);
     loadProfile(1);loadProfile(2);
     VERIFY(dev[2].vals[0]==VK_F9 && dev[1].vals[0]==256+'C' && dev[0].vals[0]==0);
@@ -805,7 +922,7 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
     command(EDITLAY);command(RESET);command(EDITLAY);
     checkLayout();
     dropdown(0);VERIFY(selected==1);dropdown(2);VERIFY(selected==2);
-    dropdown(1);VERIFY(selected==1);command(STYLE0+3);
+    dropdown(1);VERIFY(selected==1);command(STYLE_MENU+3);
     command(LEARN);VERIFY(home() && learning);rawExtra(1,1u<<14,TRUE);rawExtra(1,0,TRUE);
     VERIFY(hitHome((POINT){hx(212),hy(322)})==PLUS_LINK+7 && ext[1].layout.n==5);
     clickPad(212,322,FALSE);
@@ -813,10 +930,10 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
     VERIFY(hitHome((POINT){hx(212),hy(322)})==KEYS+5);
     simulatedChoice=VK_F9+1;clickPad(212,322,TRUE);
     VERIFY(ext[1].layout.items[5].op==VK_F9);
-    screenshot(L"learned.bmp");command(EDITLAY);VERIFY(arranging && home());command(LEARN);VERIFY(!arranging);command(STYLE0);
+    screenshot(L"learned.bmp");command(EDITLAY);VERIFY(arranging && home());command(LEARN);VERIFY(!arranging);command(STYLE_MENU);
     
     checkPlacement();
-    checkThumbWheel();checkM720();
+    checkThumbWheel();checkM720();checkMaster3S();
     detachKeys(2);
     checkOptions();
     VERIFY(quitting);

@@ -1,9 +1,12 @@
-// Unifying can multiplex a keyboard and a mouse. Verify the product and
-// feature on the same slot before changing only D0's temporary report bit.
-enum { M720_CID=0xd0, M720_SOURCE=LOGIKEY|M720_CID };
+// Match the product on the same slot as the control. A receiver can also host a keyboard.
+enum { M720_CID=0xd0, MX_CID=0xc3, M720_SOURCE=LOGIKEY|M720_CID, MX_SOURCE=LOGIKEY|MX_CID };
+static BYTE receiverGesture(int d){
+    return dev[d].logiPid==0xc52b?M720_CID:dev[d].logiPid==0xc548?MX_CID:0;
+}
 static BOOL gestureWanted(int d,BOOL front){
-    if(!d || !directSides || paused || quitting || dev[d].logiPid!=0xc52b)return FALSE;
-    int i=findSource(d,M720_SOURCE);
+    BYTE cid=receiverGesture(d);
+    if(!d || !directSides || paused || quitting || !cid)return FALSE;
+    int i=findSource(d,LOGIKEY|cid);
     return (i>=0 && ext[d].layout.items[i].op) ||
            (front && selected==d && (shape[d]==2 || learning || until || testOnly || i>=0 || !choice[d]));
 }
@@ -13,122 +16,145 @@ typedef struct {
     HANDLE thread,stop,source,wake;
     HWND target;
     WCHAR path[1024];
+    BYTE cid,hint;
+    ULONGLONG last,check,retry;
 } GestureSession;
-static GestureSession gesture;
-static BYTE gestureHint;
+static GestureSession sessions[2];
 static BOOL gestureRequest(HANDLE f,BYTE u,BYTE idx,BYTE fn,WORD arg,BYTE *p){
-    return hidppRequest(f,u,idx,fn,arg,0,p);
+    return hidppRequest(f,u,idx,fn,arg,0,0x0c,p);
 }
-static BYTE gestureIndex(HANDLE f,BYTE u){
+static BYTE gestureIndex(HANDLE f,BYTE u,BYTE cid){
     BYTE p[20];
     if(!gestureRequest(f,u,0,0,5,p) || !p[4] ||
-       !gestureRequest(f,u,p[4],0x10,0,p) || memcmp(p+4,"M720 ",5))return 0;
+       !gestureRequest(f,u,p[4],0x10,0,p))return 0;
+    if(cid==M720_CID){
+        if(memcmp(p+4,"M720 ",5))return 0;
+    }else if(cid!=MX_CID || memcmp(p+4,"MX Master 3S",12) || (p[16] && p[16]!=' '))return 0;
     if(!gestureRequest(f,u,0,0,0x1b04,p))return 0;
     return p[4];
 }
-static int gestureMode(HANDLE f,BYTE u,BYTE idx){
+static int gestureMode(HANDLE f,BYTE u,BYTE idx,BYTE cid){
     BYTE p[20];
-    if(!idx || !gestureRequest(f,u,idx,0x20,M720_CID,p) || p[4] || p[5]!=M720_CID)return -1;
+    if(!idx || !gestureRequest(f,u,idx,0x20,cid,p) || p[4] || p[5]!=cid)return -1;
     return p[6];
 }
-static BOOL gestureSet(HANDLE f,BYTE u,BYTE idx,BOOL on){
+static BOOL gestureSet(HANDLE f,BYTE u,BYTE idx,BYTE cid,BOOL on){
     BYTE p[20];
     // Bit 1 validates bit 0. No persistent flags, remap, motion or profile writes.
-    return hidppRequest(f,u,idx,0x30,M720_CID,on?3:2,p) && !p[4] && p[5]==M720_CID;
+    return hidppRequest(f,u,idx,0x30,cid,on?3:2,0x0c,p) && !p[4] && p[5]==cid;
 }
 static DWORD WINAPI gestureWorker(void *ptr){
     GestureSession *s=ptr;
     HANDLE f=CreateFileW(s->path,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,
                          NULL,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,NULL);
     if(f==INVALID_HANDLE_VALUE)return 0;
-    BYTE first=gestureHint?gestureHint:1;
+    BYTE cid=s->cid,first=s->hint?s->hint:1;
     for(int k=0;k<6 && WaitForSingleObject(s->stop,0)==WAIT_TIMEOUT;k++){
         BYTE unit=(first-1+k)%6+1;
-        BYTE index=gestureIndex(f,unit);
+        BYTE index=gestureIndex(f,unit,cid);
+        if(!index && !k)index=gestureIndex(f,unit,cid);
         if(!index)continue;
-        int before=gestureMode(f,unit,index);
+        int before=gestureMode(f,unit,index,cid);
         if(before<0 || WaitForSingleObject(s->stop,0)!=WAIT_TIMEOUT)break;
-        gestureHint=unit;
+        s->hint=unit;
         BOOL own=!(before&5);
-        if(own)gestureSet(f,unit,index,TRUE);
-        int mode=gestureMode(f,unit,index);
+        if(own)gestureSet(f,unit,index,cid,TRUE);
+        int mode=gestureMode(f,unit,index,cid);
         if(mode>=0 && (mode&5)){
-            PostMessageW(s->target,GESTURE_SYNC,(WPARAM)s->source,1);
+            PostMessageW(s->target,GESTURE_SYNC,(WPARAM)s->source,cid);
             HANDLE events[]={s->stop,s->wake};
             while(WaitForMultipleObjects(2,events,FALSE,INFINITE)==WAIT_OBJECT_0+1){
-                if(gestureIndex(f,unit)!=index)break;
-                int status=gestureMode(f,unit,index);
+                if(gestureIndex(f,unit,cid)!=index)break;
+                int status=gestureMode(f,unit,index,cid);
                 if(status<0)break;
                 if(!(status&5)){
                     if(WaitForSingleObject(s->stop,0)!=WAIT_TIMEOUT)break;
                     own=TRUE;
-                    if(!gestureSet(f,unit,index,TRUE))break;
+                    gestureSet(f,unit,index,cid,TRUE);
+                    status=gestureMode(f,unit,index,cid);
+                    if(status<0 || !(status&5))break;
+                    PostMessageW(s->target,GESTURE_SYNC,(WPARAM)s->source,cid);
                 }
             }
         }
         if(own){
             // Revalidate after a reconnect. Never undo someone else's diversion.
             for(int retry=0;retry<2;retry++){
-                if(gestureIndex(f,unit)!=index)continue;
-                int current=gestureMode(f,unit,index);
+                if(gestureIndex(f,unit,cid)!=index)continue;
+                int current=gestureMode(f,unit,index,cid);
                 if(current<0)continue;
-                if(!(current&1) || gestureSet(f,unit,index,FALSE))break;
+                if(!(current&1) || gestureSet(f,unit,index,cid,FALSE))break;
             }
         }
         break;
     }
     CloseHandle(f);return 0;
 }
-static void gestureClose(void){
-    CloseHandle(gesture.thread);CloseHandle(gesture.stop);CloseHandle(gesture.wake);
-    ZeroMemory(&gesture,sizeof gesture);
+static void gestureManage(GestureSession *s,HANDLE source,BYTE cid,UINT timer){
+    if(s->thread){
+        BOOL stopping=WaitForSingleObject(s->stop,0)==WAIT_OBJECT_0;
+        BOOL closing=!source || source!=s->source || stopping;
+        if(closing)SetEvent(s->stop);
+        if(WaitForSingleObject(s->thread,closing && (quitting || !directSides)?2400:0)!=WAIT_OBJECT_0){
+            if(closing && !quitting)SetTimer(window,timer,100,NULL);
+            return;
+        }
+        CloseHandle(s->thread);CloseHandle(s->stop);CloseHandle(s->wake);
+        s->thread=s->stop=s->wake=NULL;
+        s->retry=closing?0:GetTickCount64()+1500;
+    }
+    if(!source){s->retry=0;return;}
+    if(GetTickCount64()<s->retry)return;
+    UINT len=ARRAYSIZE(s->path)-1;
+    if(GetRawInputDeviceInfoW(source,RIDI_DEVICENAME,s->path,&len)==(UINT)-1)return;
+    s->target=window;s->source=source;s->cid=cid;
+    s->stop=CreateEventW(NULL,TRUE,FALSE,NULL);
+    if(!s->stop)return;
+    s->wake=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if(!s->wake){CloseHandle(s->stop);return;}
+    s->thread=CreateThread(NULL,0,gestureWorker,s,0,NULL);
+    if(!s->thread){CloseHandle(s->stop);CloseHandle(s->wake);return;}
+    s->check=GetTickCount64();s->retry=0;
+    SetTimer(window,timer,4500,NULL);
 }
-static ULONGLONG gestureRetry;
 static void gestureSync(void){
     if(testing)return;
     BOOL front=IsWindowVisible(window) && !IsIconic(window) && GetForegroundWindow()==window;
-    HANDLE source=NULL;
+    HANDLE sources[2]={0};
     for(int d=1;d<SLOTS;d++)if(gestureWanted(d,front) && dev[d].thumb.source &&
-        receiverDevice(dev[d].thumb.source)==d){source=dev[d].thumb.source;break;}
-    if(gesture.thread){
-        BOOL stopping=WaitForSingleObject(gesture.stop,0)==WAIT_OBJECT_0;
-        if(!source || source!=gesture.source || stopping){
-            SetEvent(gesture.stop);
-            if(WaitForSingleObject(gesture.thread,quitting || !directSides?2400:0)!=WAIT_OBJECT_0){
-                if(!quitting)SetTimer(window,11,100,NULL);
-                return;
-            }
-            gestureClose();gestureRetry=0;
-        }else if(WaitForSingleObject(gesture.thread,0)==WAIT_OBJECT_0){
-            gestureClose();gestureRetry=GetTickCount64()+2000;
-        }else return;
+        receiverDevice(dev[d].thumb.source)==d)sources[receiverGesture(d)==MX_CID]=dev[d].thumb.source;
+    gestureManage(&sessions[0],sources[0],M720_CID,11);
+    gestureManage(&sessions[1],sources[1],MX_CID,12);
+}
+static void gestureCheck(int i){
+    GestureSession *s=&sessions[i];
+    s->retry=0;
+    if(s->thread){
+        s->check=GetTickCount64();
+        SetEvent(s->wake);SetTimer(window,11+i,1800,NULL);
     }
-    if(!source || GetTickCount64()<gestureRetry)return;
-    UINT len=ARRAYSIZE(gesture.path)-1;
-    if(GetRawInputDeviceInfoW(source,RIDI_DEVICENAME,gesture.path,&len)==(UINT)-1)return;
-    gesture.target=window;gesture.source=source;
-    gesture.stop=CreateEventW(NULL,TRUE,FALSE,NULL);
-    if(!gesture.stop)return;
-    gesture.wake=CreateEventW(NULL,FALSE,FALSE,NULL);
-    if(!gesture.wake){CloseHandle(gesture.stop);return;}
-    gesture.thread=CreateThread(NULL,0,gestureWorker,&gesture,0,NULL);
-    if(!gesture.thread){CloseHandle(gesture.stop);CloseHandle(gesture.wake);return;}
-    // No polling in the steady state. Failed discovery retries on activity.
-    SetTimer(window,11,3500,NULL);
+}
+static void gestureWake(void){
+    if(testing)return;
+    gestureCheck(0);gestureCheck(1);gestureSync();
 }
 static void gestureActivity(int d){
-    static ULONGLONG last;
-    if(dev[d].logiPid!=0xc52b)return;
+    BYTE cid=receiverGesture(d);if(!cid || testing)return;
+    int i=cid==MX_CID;
+    GestureSession *s=&sessions[i];
     ULONGLONG now=GetTickCount64();
-    if(gesture.thread && last && now-last>15000){
-        SetEvent(gesture.wake);SetTimer(window,11,1200,NULL);
+    // Recheck after idle or during sustained use. No polling a sleeping mouse.
+    if(s->thread && (now-s->last>3500 || now-s->check>30000)){
+        if(WaitForSingleObject(s->thread,0)==WAIT_OBJECT_0){
+            SetEvent(s->stop);gestureSync();
+        }
+        else gestureCheck(i);
     }
-    last=now;
-    if(gestureRetry && now>=gestureRetry){
-        gestureRetry=0;gestureSync();
-    }
+    s->last=now;
+    if(s->retry && now>=s->retry){s->retry=0;gestureSync();}
 }
 #else
 static void gestureSync(void){}
+static void gestureWake(void){}
 static void gestureActivity(int d){(void)d;}
 #endif

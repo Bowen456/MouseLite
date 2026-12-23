@@ -13,7 +13,9 @@ static void editCommand(int id);
 static void renameExtra(int i);
 typedef struct {
     Layout layout;
-    BOOL presetOnly,savedLayout;
+    BOOL presetOnly,savedLayout,fixedTop;
+    Binding hiddenMode;
+    Badge hiddenBadge;
     DWORD raw,held,hot;
     unsigned logi[4],logiGroup;
 } Extension;
@@ -73,7 +75,13 @@ static BOOL saveLayout(int d,Layout *v){
     lstrcpyW(temp,name);lstrcatW(temp,L".tmp");v->version=2;
     HANDLE f=CreateFileW(temp,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
     if(f==INVALID_HANDLE_VALUE)return FALSE;
-    DWORD bytes=0;BOOL ok=WriteFile(f,v,sizeof *v,&bytes,NULL);
+    // Keep a legacy mode binding on disk when editing other buttons.
+    Layout disk=*v;
+    if(ext[d].hiddenMode.source && disk.n<EXTRA_MAX){
+        disk.items[disk.n]=ext[d].hiddenMode;
+        disk.badges[disk.n++]=ext[d].hiddenBadge;
+    }
+    DWORD bytes=0;BOOL ok=WriteFile(f,&disk,sizeof disk,&bytes,NULL);
     CloseHandle(f);
     if(!ok || bytes!=sizeof *v || !MoveFileExW(temp,name,MOVEFILE_REPLACE_EXISTING))return FALSE;
     ext[d].layout=*v;ext[d].presetOnly=FALSE;ext[d].savedLayout=TRUE;return TRUE;
@@ -130,7 +138,7 @@ static void selectExtra(int d,int i){
 }
 // No binding or config write until the user chooses a position.
 static void requestPlacement(int d,unsigned id){
-    if(ext[d].layout.n>=EXTRA_MAX){
+    if(ext[d].layout.n+!!ext[d].hiddenMode.source>=EXTRA_MAX){
         stopLearn();update(L"已达 16 个扩展键上限，请先移除不用的键。");return;
     }
     selectExtra(d,-1);
@@ -142,7 +150,7 @@ static void confirmPlacement(POINT spot){
     int d=learnDevice;
     if(!pendingSource || !d || d!=selected || !dev[d].handle)return;
     Layout v=ext[d].layout;
-    if(v.n>=EXTRA_MAX || findSource(d,pendingSource)>=0){stopLearn();update(L"按键已变更，请重新识别。");return;}
+    if(v.n+!!ext[d].hiddenMode.source>=EXTRA_MAX || findSource(d,pendingSource)>=0){stopLearn();update(L"按键已变更，请重新识别。");return;}
     int i=v.n++;
     v.items[i]=(Binding){pendingSource,0};
     v.badges[i]=(Badge){(SHORT)spot.x,(SHORT)spot.y,{0}};
@@ -224,6 +232,7 @@ static void logiExtra(int d,const BYTE *p,UINT size,BOOL zone){
     unsigned keys[4]={0};int n=0;
     for(UINT j=4;j+1<size && j<12;j+=2){
         unsigned cid=(p[j]<<8)|p[j+1];if(!cid)break;
+        if(cid==0xc4 && e->fixedTop)continue;
         if(mouseCid(cid))keys[n++]=cid;
         else if(cid!=0x52 && cid!=0x53 && cid!=0x56 && !(cid>=0x5a && cid<=0x5d))return;
     }

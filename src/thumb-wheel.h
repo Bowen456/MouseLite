@@ -17,9 +17,9 @@ static BOOL thumbIO(HANDLE file,BYTE *packet,BOOL read){
     CloseHandle(ov.hEvent);
     return ok && size==20;
 }
-// Only the M720 gesture session sends a temporary reporting request.
-static BOOL hidppRequest(HANDLE file,BYTE unit,BYTE index,BYTE fn,WORD arg,BYTE flags,BYTE *reply){
-    BYTE req[20]={0x11,unit,index,(BYTE)(fn|0x0e),HIBYTE(arg),LOBYTE(arg),flags};
+// Separate software IDs keep concurrent wheel and gesture replies distinct.
+static BOOL hidppRequest(HANDLE file,BYTE unit,BYTE index,BYTE fn,WORD arg,BYTE flags,BYTE sw,BYTE *reply){
+    BYTE req[20]={0x11,unit,index,(BYTE)(fn|sw),HIBYTE(arg),LOBYTE(arg),flags};
     if(!thumbIO(file,req,FALSE))return FALSE;
     for(int k=0;k<32 && thumbIO(file,reply,TRUE);k++){
         if(reply[0]!=0x11 || reply[1]!=unit)continue;
@@ -29,7 +29,7 @@ static BOOL hidppRequest(HANDLE file,BYTE unit,BYTE index,BYTE fn,WORD arg,BYTE 
     return FALSE;
 }
 static BOOL thumbRead(HANDLE file,BYTE unit,BYTE index,BYTE fn,BYTE *reply){
-    return hidppRequest(file,unit,index,fn,index?0:0x2150,0,reply);
+    return hidppRequest(file,unit,index,fn,index?0:0x2150,0,0x0e,reply);
 }
 static DWORD WINAPI thumbQuery(void *ptr){
     ThumbQuery *q=ptr;DWORD result=0;

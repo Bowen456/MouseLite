@@ -39,7 +39,7 @@ static HMENU wheelMenu(int d){
     return m;
 }
 static void chooseStyle(int n){
-    if(!selected || n<0 || n>= (int)ARRAYSIZE(shapes))return;
+    if(!selected || testOnly || arranging || n<0 || n>= (int)ARRAYSIZE(shapes))return;
     if(!writeLayoutCode(selected,n+4))return;
     readModel(selected,n+4);focusExtra=-1;
     update(!n?L"前进和后退按钮可分别设置。":L"按下实体扩展键，左键选位置，右键点击标记设置动作。");
@@ -57,27 +57,6 @@ static void restoreSelection(void){
         if(!best || (dev[d].own && !dev[best].own))best=d;
     }
     if(best)pickDevice(best);
-}
-static int settingsMenu(void){
-    HMENU m=CreatePopupMenu();
-    if(selected && !testOnly)AppendMenuW(m,MF_POPUP,(UINT_PTR)modelMenu(selected),L"鼠标布局");
-    if(selected && !testOnly)AppendMenuW(m,MF_STRING,DETECT,L"识别按键");
-    if(selected && !testOnly)AppendMenuW(m,MF_POPUP,(UINT_PTR)wheelMenu(selected),L"滚轮方向");
-    if(channelCount || dev[selected].logiPid)AppendMenuW(m,MF_STRING,RELAY,relayKey[0] && selected && !lstrcmpW(relayKey,dev[selected].key)?L"罗技转接设置…":L"罗技兼容…");
-    optionsMenu(m);
-    if(home() && selected){
-        AppendMenuW(m,MF_SEPARATOR,0,NULL);
-        AppendMenuW(m,MF_STRING,PAIR,L"侧键设为复制 / 粘贴");
-        AppendMenuW(m,MF_STRING,RESET,L"恢复默认键位…");
-    }
-    AppendMenuW(m,MF_SEPARATOR,0,NULL);
-    AppendMenuW(m,MF_STRING,PAUSE,paused?L"恢复映射":L"暂停映射");
-    AppendMenuW(m,MF_STRING|(autoRun?MF_CHECKED:0),AUTO,L"开机启动");
-    AppendMenuW(m,MF_STRING,HIDE,L"收起到托盘");
-    AppendMenuW(m,MF_STRING,EXITAPP,L"彻底退出");
-    RECT r;GetWindowRect(child[MORE],&r);int d=selected;WCHAR key[20];lstrcpyW(key,dev[d].key);
-    int id=TrackPopupMenu(m,TPM_RIGHTALIGN|TPM_RETURNCMD,r.right,r.bottom,0,window,NULL);
-    DestroyMenu(m);return selected==d && !lstrcmpW(dev[d].key,key)?id:0;
 }
 static void visible(int id,BOOL on){
     if(!!(GetWindowLongW(child[id],GWL_STYLE)&WS_VISIBLE)!=!!on)ShowWindow(child[id],on?SW_SHOWNA:SW_HIDE);

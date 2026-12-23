@@ -6,6 +6,7 @@
 #define LOGI_AGENT L"logioptionsplus_agent.exe"
 enum { OP_OK, OP_FAILED, OP_RESTORE_FAILED, OP_EXTERNAL };
 enum { OP_IDLE, OP_STARTING, OP_ON, OP_ENDING };
+static WCHAR optionsFile[MAX_PATH+64];
 static struct {
     HANDLE helper,ready,restore;
     int state;
@@ -148,11 +149,11 @@ static DWORD WINAPI mockHelper(void *arg){(void)arg;return optionsHelper(GetCurr
 static BOOL autoDisable;
 static int startupChecks;
 static BOOL readAutoDisable(void){
-    return relayFile[0] && GetPrivateProfileIntW(L"OptionsPlus",L"AutoDisable",0,relayFile)==1;
+    return optionsFile[0] && GetPrivateProfileIntW(L"OptionsPlus",L"AutoDisable",0,optionsFile)==1;
 }
 static BOOL rememberDisable(BOOL on){
     if(autoDisable==on)return TRUE;
-    if(!relayFile[0] || !WritePrivateProfileStringW(L"OptionsPlus",L"AutoDisable",on?L"1":L"0",relayFile))return FALSE;
+    if(!optionsFile[0] || !WritePrivateProfileStringW(L"OptionsPlus",L"AutoDisable",on?L"1":L"0",optionsFile))return FALSE;
     autoDisable=on;return TRUE;
 }
 static void cancelStartupCheck(void){
@@ -168,18 +169,18 @@ static void forgetDisable(void){
 static HANDLE accessProcess;
 static BOOL granting,resumeAfterGrant;
 static BOOL accessManaged(void){
-    return relayFile[0] && GetPrivateProfileIntW(L"OptionsPlus",L"StopAccess",0,relayFile)==1;
+    return optionsFile[0] && GetPrivateProfileIntW(L"OptionsPlus",L"StopAccess",0,optionsFile)==1;
 }
 static void startOptions(BOOL automatic);
 static void accessDone(BOOL success){
     BOOL resume=resumeAfterGrant;
     resumeAfterGrant=FALSE;
     if(!success || canManageOptions()!=granting){
-        update(granting?L"一次授权未生效。请使用同一 Windows 账户授权，或在菜单中重试。":
+        update(granting?L"一次授权未生效。请使用同一 Windows 账户授权，或在右侧设置中重试。":
             L"未能确认撤销。请检查服务权限是否已被其他程序更改。");
         return;
     }
-    if(!WritePrivateProfileStringW(L"OptionsPlus",L"StopAccess",granting?L"1":L"0",relayFile)){
+    if(!WritePrivateProfileStringW(L"OptionsPlus",L"StopAccess",granting?L"1":L"0",optionsFile)){
         update(L"权限已更改，但未能保存授权记录，请检查配置目录。");return;
     }
     update(granting?L"已完成一次授权。以后启停 Logi Options+ 无需重复确认。":
@@ -210,7 +211,7 @@ static void beginAccess(BOOL grant,BOOL resume){
     accessProcess=launchOptionsProcess(grant?L"--options-allow":L"--options-revoke",TRUE);
     if(!accessProcess){
         KillTimer(window,10);resumeAfterGrant=FALSE;
-        update(L"Windows 未批准权限更改。可在更多设置中重试。");return;
+        update(L"Windows 未批准权限更改。可在右侧设置中重试。");return;
     }
     update(grant?L"正在验证一次授权…":L"正在撤销一次授权…");
 #endif
@@ -221,7 +222,7 @@ static void changeAccess(void){
     if(!grant && !accessManaged()){update(L"账户原本已有权限，轻键不会撤销它。");return;}
 #ifndef MOUSELITE_TEST
     if(testing || MessageBoxW(window,grant?
-        L"允许当前 Windows 账户停止 Logi Options+ 服务？\n\n同一账户下的其他程序也可以停止这项服务。仅增加停止权限，日后可在此菜单撤销。":
+        L"允许当前 Windows 账户停止 Logi Options+ 服务？\n\n同一账户下的其他程序也可以停止这项服务。仅增加停止权限，日后可在右侧设置中撤销。":
         L"撤销轻键为当前账户添加的 Logi Options+ 停止权限？\n\n当前会话保持不变。下次停用时将重新请求管理员确认。",
         TITLE,MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
 #endif
@@ -322,20 +323,20 @@ static void startOptions(BOOL automatic){
     }
 #ifndef MOUSELITE_TEST
     if(!automatic && (MessageBoxW(window,L"在轻键运行期间停用 Logi Options+？\n\n"
-        L"底部 Easy-Switch 实体键仍可切换已配对的设备。Flow 自动切换、跨电脑复制粘贴、罗技转接和部分手势将暂停。\n\n"
+        L"底部 Easy-Switch 实体键仍可切换已配对的设备。Flow 自动切换、跨电脑复制粘贴和部分手势将暂停。\n\n"
         L"请先保存设置并关闭 Options+ 窗口。授权后会停止本机服务，必要时结束当前会话的按键代理，影响其他罗技设备和用户。\n\n"
-        L"轻键会记住此选择，下次启动时自动请求停用。退出时恢复服务，取消勾选后不再自动停用。",TITLE,
+        L"轻键会记住此选择，下次启动时自动请求停用。退出时恢复服务，关闭该开关后不再自动停用。",TITLE,
         MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES || quitting))return;
 #endif
     BOOL elevate=!canManageOptions();
 #ifndef MOUSELITE_TEST
-    if(elevate && GetPrivateProfileIntW(L"OptionsPlus",L"StopAccess",2,relayFile)==2){
+    if(elevate && GetPrivateProfileIntW(L"OptionsPlus",L"StopAccess",2,optionsFile)==2){
         int choice=MessageBoxW(window,L"以后启动轻键时，是否免去重复的管理员确认？\n\n"
-            L"选「是」为当前 Windows 账户一次授权，只增加停止 Logi Options+ 服务的权限。同一账户下的其他程序也会获得这项权限，可在「更多设置」中撤销。\n\n"
+            L"选「是」为当前 Windows 账户一次授权，只增加停止 Logi Options+ 服务的权限。同一账户下的其他程序也会获得这项权限，可在右侧「设置」中撤销。\n\n"
             L"选「否」保留每次确认。选「取消」则本次不停用。",TITLE,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);
         if(quitting || choice==IDCANCEL || !choice)return;
         if(choice==IDYES){beginAccess(TRUE,TRUE);return;}
-        WritePrivateProfileStringW(L"OptionsPlus",L"StopAccess",L"0",relayFile);
+        WritePrivateProfileStringW(L"OptionsPlus",L"StopAccess",L"0",optionsFile);
     }
 #endif
     WCHAR a[96],b[96];eventNames(GetCurrentProcessId(),a,b);
@@ -353,7 +354,7 @@ static void startOptions(BOOL automatic){
 #endif
     if(logiSession.helper){update(L"正在停用 Logi Options+…");return;}
 fail:
-    optionsClear();update(autoDisable?L"本次未获授权。可在菜单重试或取消启动时自动停用。":
+    optionsClear();update(autoDisable?L"本次未获授权。可在右侧设置中重试或取消启动时自动停用。":
         L"已取消或未能启动管理员授权，未停用 Logi Options+。");
 }
 static void scheduleOptions(void){
@@ -361,7 +362,7 @@ static void scheduleOptions(void){
     if(!autoDisable || quitting || logiSession.state!=OP_IDLE)return;
     startupChecks=30;
     if(!SetTimer(window,9,500,NULL)){
-        startupChecks=0;update(L"无法自动停用 Logi Options+，请在菜单重试。");
+        startupChecks=0;update(L"无法自动停用 Logi Options+，请在右侧设置中重试。");
     }
 }
 static void toggleOptions(void){

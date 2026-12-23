@@ -1,4 +1,4 @@
-// Receiver input. See gesture.h for temporary M720 D0 reporting.
+// Receiver input. See gesture.h for temporary gesture reporting.
 typedef struct {HANDLE source;int mouse;} Channel;
 static Channel channels[2*SLOTS];
 static int channelCount;
@@ -98,7 +98,7 @@ static void logiEvent(int d,const BYTE *p,UINT size,BOOL inPad){
             testEvent(d,i,up,inPad);
             if(inPad && !up && !learning)
                 update(directSides?L"已收到罗技侧键信号。请在其他窗口测试映射。":
-                    L"已收到罗技侧键信号。若要由轻键执行，请在更多设置中临时停用 Options+。");
+                    L"已收到罗技侧键信号。若要由轻键执行，请在右侧设置中临时停用 Options+。");
         }
     }
 }

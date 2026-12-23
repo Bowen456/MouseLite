@@ -68,7 +68,7 @@ static int hitHome(POINT pt){
 }
 static void choosePosition(POINT pt){
     if(fixedMode() && abs(logicalX(pt.x)-254)<21 && abs(logicalY(pt.y)-295)<21){
-        hint(L"此处是 M720 的机械滚轮切换键，不能改绑。");return;
+        hint(L"顶键仅切换滚轮模式，不能改绑。");return;
     }
     int key=hitHome(pt);
     POINT spot={logicalX(pt.x),logicalY(pt.y)};
@@ -98,7 +98,7 @@ static void hoverText(HDC dc){
         sourceName(pendingSource,src);
         wsprintfW(msg,slotCount()?L"已识别 %s    ·    左键点击空白处或 ＋ 选择位置":L"已识别 %s    ·    左键点击空白处选择位置",src);s=msg;
     }else if(learning)s=L"按下要学习的扩展键，Esc 取消";
-    else if(k<0 && fixedMode())s=L"M720   ·   顶键仅切换滚轮模式";
+    else if(k<0 && fixedMode())s=L"顶键仅切换滚轮模式";
     else if(k>=3 && k<KEYS){
         linkText(k,action);wsprintfW(msg,L"%s   ·   %s",k==LEFT_TEST?L"左键":names[k],action);s=msg;
     }

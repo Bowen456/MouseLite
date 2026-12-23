@@ -184,7 +184,7 @@ static void drawShell(HDC g,int n,const int *s,int hover,BOOL mini){
         const POINT palm[]={{200,255},{220,248},{259,258},{279,260},
             {316,270},{323,283},{328,294},{350,448},{199,452},{200,255}};
         CURVE(g,palm,FALSE);shapeV(g,RGB(67,70,76),RGB(53,55,61),1);
-        if(!fixedMode() || mini){
+        if(model[shown]!=M720 || mini){
             pillV(g,187,243,200,254,5,rim,seam);
             for(int j=0;j<4;j++)lineV(g,RGB(155,160,165),1,190+j*2,245,190+j*2,252);
         }
@@ -290,7 +290,7 @@ static void drawMouse(HDC g,int n,const int *s,unsigned slots,int hover,BOOL min
         pillV(g,248,287,260,301,4,RGB(67,70,76),RGB(78,81,91));
         lineV(g,RGB(170,174,182),1,251,294,257,294);
     }
-    if(!mini && !fixedMode() && n==2 && (s[6] || s[7])){
+    if(!mini && model[shown]!=M720 && n==2 && (s[6] || s[7])){
         int state=max(s[6],s[7]);
         if(s[6]==TRIGGERED || s[7]==TRIGGERED)state=TRIGGERED;
         pillV(g,187,243,200,254,5,inkFor(state),inkFor(state));

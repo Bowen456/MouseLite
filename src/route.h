@@ -32,10 +32,11 @@ static BOOL inside(POINT p){
     return PtInRect(&pad,client) && WindowFromPoint(p)==window;
 }
 // Let native controls consume scrolling while choosing an assignment.
+static int panelEdge=INT_MAX;
 static BOOL localWheel(POINT p){
-    if(drawer<0 || !IsWindowVisible(window) || IsIconic(window))return FALSE;
-    HWND target=WindowFromPoint(p);
-    return target==window || IsChild(window,target);
+    if(testOnly || !overApp(p))return FALSE;
+    ScreenToClient(window,&p);
+    return drawer>=0 || p.x>=panelEdge;
 }
 static BOOL isUp(UINT m){
     return m==WM_XBUTTONUP || m==WM_MBUTTONUP || m==WM_RBUTTONUP || m==WM_LBUTTONUP;
