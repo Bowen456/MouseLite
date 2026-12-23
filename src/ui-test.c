@@ -85,11 +85,15 @@ static void CALLBACK fillAlias(HWND w,UINT msg,UINT_PTR id,DWORD time){
 }
 static void testAlias(LPCWSTR text){
     VERIFY(selected && !arranging);inputAlias=text;
-    SetTimer(NULL,0,85,fillAlias);command(RENAME_MOUSE);
+    SetTimer(NULL,0,85,fillAlias);
+    SendMessageW(child[DEVICE],WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(8,12));
+    SendMessageW(child[DEVICE],WM_LBUTTONUP,0,MAKELPARAM(8,12));
+    SendMessageW(child[DEVICE],WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(8,12));
+    SendMessageW(child[DEVICE],WM_LBUTTONUP,0,MAKELPARAM(8,12));
 }
 static void checkAliases(void){
     VERIFY(selected==1);
-    selectMouse(1);shown=1;if(!testOnly)command(TEST);
+    selectMouse(1);shown=1;if(testOnly)command(TEST);
     testAlias(L"  办公鼠标 & MX 3S  ");
     WCHAR title[100];GetWindowTextW(child[DEVICE],title,100);
     VERIFY(!lstrcmpW(title,L"办公鼠标 & MX 3S"));
@@ -363,6 +367,39 @@ static void checkAutoDisable(void){
     GetPrivateProfileStringW(L"OptionsPlus",L"Receiver",L"",receiver,ARRAYSIZE(receiver),relayFile);
     VERIFY(!lstrcmpW(receiver,L"unchanged"));
     fakeStarts=fakeStops=0;
+}
+static void checkM720(void){
+    int d=1;pickDevice(d);
+    Device saved=dev[d];Extension original=ext[d];
+    int oldModel=model[d],oldShape=shape[d],oldChoice=choice[d];
+    ZeroMemory(&ext[d],sizeof ext[d]);
+    dev[d].logiPid=0xc52b;lstrcpyW(dev[d].alias,L"M720");
+    VERIFY(matchModel(L"MX Master 3S")==MASTER3S && matchModel(L"MX Anywhere 3")==ANYWHERE3);
+    VERIFY(matchModel(L"G304")==G304 && matchModel(L"G305")==G305);
+    readModel(d,2);update(L"");command(CLEAR);
+    VERIFY(fixedMode() && slotCount()==1 && slotPoint(0).x==185 && findSource(d,M720_SOURCE)==0);
+    VERIFY(hitHome((POINT){hx(254),hy(296)})<0);
+    screenshot(L"m720.bmp");
+    directSides=TRUE;VERIFY(gestureWanted(d,TRUE) && !gestureWanted(d,FALSE));
+    ext[d].layout.items[0].op=256+'X';ext[d].presetOnly=FALSE;
+    ext[d].layout.badges[0].x=186;ext[d].layout.badges[0].y=342;
+    readModel(d,10+MASTER3S);readModel(d,10+M720);
+    VERIFY(ext[d].layout.n==1 && ext[d].layout.badges[0].x==186 && gestureWanted(d,FALSE));
+    BYTE report[]={17,2,11,0,0,0xd0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+    extraLogi=TRUE;keyCount=0;mockOutput=0;
+    if(!testOnly)command(TEST);
+    logiEvent(d,report,20,TRUE);VERIFY(dev[d].meter.pressed&(1u<<KEYS));
+    report[5]=0;logiEvent(d,report,20,TRUE);VERIFY(dev[d].meter.completed&(1u<<KEYS));
+    SendMessageW(window,TEST_SIGNAL,0,0);SendMessageW(window,TEST_SIGNAL,0,1);
+    VERIFY(!mockOutput && !keyCount && !pendingSource && (dev[d].meter.completed&1));
+    command(TEST);report[5]=0xd0;logiEvent(d,report,20,FALSE);VERIFY(mockOutput==256+'X');
+    mockOutput=0;report[5]=0;logiEvent(d,report,20,FALSE);
+    paused=TRUE;VERIFY(!gestureWanted(d,TRUE));paused=FALSE;
+    directSides=FALSE;VERIFY(!gestureWanted(d,TRUE));
+    dev[d]=saved;ext[d]=original;model[d]=oldModel;shape[d]=oldShape;choice[d]=oldChoice;
+    syncExtras();update(L"");
+    FILE *f=fopen("devices.txt","a");VERIFY(f);
+    fputs("PASS M720 preset, mechanical mode key, device layouts, thumb test-only and mapped action\n",f);fclose(f);
 }
 static void checkThumbWheel(void){
     int d=selected;
@@ -779,7 +816,7 @@ static void CALLBACK run(HWND w,UINT msg,UINT_PTR id,DWORD time){
     screenshot(L"learned.bmp");command(EDITLAY);VERIFY(arranging && home());command(LEARN);VERIFY(!arranging);command(STYLE0);
     
     checkPlacement();
-    checkThumbWheel();
+    checkThumbWheel();checkM720();
     detachKeys(2);
     checkOptions();
     VERIFY(quitting);

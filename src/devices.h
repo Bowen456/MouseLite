@@ -113,10 +113,12 @@ static int addDevice(HANDLE h){
     RID_DEVICE_INFO info={0};UINT bytes=sizeof info;info.cbSize=bytes;
     if(GetRawInputDeviceInfoW(h,RIDI_DEVICEINFO,&info,&bytes)!=(UINT)-1 && info.dwType==RIM_TYPEMOUSE)
         dev[d].declared=info.mouse.dwNumberOfButtons;
-    profileKey(id,dev[d].key);describe(d,id);loadAlias(d);loadStyle(d);loadProfile(d);loadLayout(d);
+    profileKey(id,dev[d].key);describe(d,id);loadAlias(d);loadProfile(d);loadLayout(d);loadStyle(d);
     return d;
 }
 #include "logi.h"
+static void gestureSync(void);
+static void gestureActivity(int d);
 static DWORD registeredMouse=~0u;
 static int registeredAux=-1,registeredLogi=-1;
 static void scan(void){
@@ -251,7 +253,7 @@ static void rawEvent(HRAWINPUT h){
     RAWMOUSE *m=&data.r.data.mouse;
     if(m->ulExtraInformation==OUTPUT_TAG)return;
     int d=lookup(data.r.header.hDevice);
-    if(d && (m->lLastX || m->lLastY || m->usButtonFlags))active=d;
+    if(d && (m->lLastX || m->lLastY || m->usButtonFlags)){active=d;gestureActivity(d);}
     if(!m->usButtonFlags && (!d || (m->ulRawButtons&~31u)==ext[d].raw))return;
     DWORD pos=GetMessagePos();
     POINT p={(SHORT)LOWORD(pos),(SHORT)HIWORD(pos)};
@@ -283,6 +285,7 @@ static void directLogi(BOOL on){
         if(on){dev[d].thumb.index=0;dev[d].thumb.retry=0;findThumb(d,1);}
     }
     if(!quitting){registeredLogi=-1;rawRegistration();}
+    gestureSync();
 }
 static void clearPressed(void){
     unknown.pressed=0;

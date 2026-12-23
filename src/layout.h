@@ -29,6 +29,7 @@ static BOOL fits(RECT r,RECT *placed,unsigned n){
 static int preferredSlot(unsigned source){
     if(shape[shown]!=2 || (source&SOURCE_MASK)!=LOGIKEY)return -1;
     unsigned cid=source&0xffff;
+    if(fixedMode())return gestureCid(cid)?0:-1;
     if(gestureCid(cid))return 1;
     return cid==0xc4?0:-1;
 }
@@ -153,6 +154,10 @@ static void renameMouse(void){
     }
     if(res!=IDOK){update(res==-1?L"无法打开改名窗口。":L"已取消改名。");return;}
     if(!saveAlias(d,buf)){update(L"名称保存失败，原名称已保留。");return;}
+    if(choice[d]==0){
+        int n=model[d]?model[d]:detectedModel(d);
+        if(n && writeLayoutCode(d,10+n))readModel(d,10+n);
+    }
     update(*buf?L"已保存鼠标名称，仅在轻键中显示。":L"已恢复鼠标原名。");
 }
 static void renameExtra(int i){
@@ -228,7 +233,9 @@ static BOOL editInput(UINT msg,WPARAM wp,LPARAM lp){
         RECT r[EXTRA_MAX];badgeRects(r);
         if(abs(pt.x-grab.x-(r[drag].left+r[drag].right)/2)>1 ||
            abs(pt.y-grab.y-(r[drag].top+r[drag].bottom)/2)>1){
-            b->x=max(30,min(x,522));b->y=max(184,min(y,420));
+            if(!fixedMode() || abs(x-254)>=21 || abs(y-295)>=21){
+                b->x=max(30,min(x,522));b->y=max(184,min(y,420));
+            }
             InvalidateRect(window,&pad,FALSE);
         }
         if(msg==WM_LBUTTONUP)endDrag(TRUE);

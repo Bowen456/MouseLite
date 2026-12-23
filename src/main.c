@@ -30,7 +30,7 @@ static int dpi=96,record=-1,focusRow=-1;
 static BOOL holdMode,autoRun,trayOK,testing,quitting;
 static UINT restart;
 static HBRUSH bg;
-static HFONT title,font,small,bold,captionFont;
+static HFONT title,font,small,bold;
 static HWND child[LAST+1];
 static void loadStyle(int d);
 static void renameMouse(void);
@@ -81,7 +81,7 @@ static void tray(DWORD op) {
     if(!trayOK && op==NIM_MODIFY)trayOK=Shell_NotifyIconW(NIM_ADD,&ni);
 }
 static BOOL refresh(void) {
-    BOOL on=until && GetTickCount64()<until;
+    BOOL on=testOnly || testSwallowed || (until && GetTickCount64()<until);
     rawRegistration();
     if(anyDown() || countPending || (!paused && mask))on=TRUE;
     if(!on && hook) {UnhookWindowsHookEx(hook); hook=NULL;}
@@ -91,6 +91,7 @@ static BOOL refresh(void) {
 #include "learn-ui.h"
 #include "options.h"
 #include "home.h"
+#include "gesture.h"
 static void caption(int id,LPCWSTR text){
     WCHAR old[160];GetWindowTextW(child[id],old,ARRAYSIZE(old));
     if(lstrcmpW(old,text))SetWindowTextW(child[id],text);
@@ -110,6 +111,7 @@ static void hidePanel(void){
     RedrawWindow(window,NULL,NULL,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
 static void update(LPCWSTR message) {
+    gestureSync();
     if(shown!=selected)hidePanel();
     if(!testing && !rawOK && split)message=L"无法区分鼠标，已暂停依赖设备识别的映射。请重新启动轻键。";
     lstrcpynW(status,message,ARRAYSIZE(status));
@@ -205,6 +207,7 @@ static void command(int id) {
     if(!selected && (id>=STYLE0 || id==PAIR || id==RESET || id==LEARN || id==DETECT)){
         update(L"请先连接鼠标。");return;
     }
+    if(id>=MODEL_MENU && id<MODEL_MENU+MODEL_COUNT){usePreset(id-MODEL_MENU);return;}
     if(id>=WHEEL_UP && id<=THUMB_LEFT){setWheelDirection(id);return;}
     if(id>=STYLE0 && id<STYLE0+4 && home()){chooseStyle(id-STYLE0);return;}
     if(id>=LINK0 && id<=LAST && home()){if(wasLearning || old>=0 || wasDetect)update(L"已结束上一次操作。");homePress(id==EXTBTN?EXTRA_LINK:id-LINK0);return;}
@@ -230,8 +233,10 @@ static void command(int id) {
         pickDevice(deviceMenu());
         update(selected?L"当前更改只对所选鼠标生效。":L"请先连接鼠标。");break;}
     case TEST:
+        expire(TRUE);pendingRelay=0;pendingKey=0;KillTimer(window,5);KillTimer(window,7);
         testOnly=!testOnly;
-        update(testOnly?L"只测试按键，点击示意图不会打开菜单。按 Esc 返回编辑。":L"点击图中按键设置动作。示意图区内可以直接测试。");break;
+        if(!refresh() && testOnly){testOnly=FALSE;update(L"无法开启仅测试，请重新打开轻键。");break;}
+        update(testOnly?L"指针在轻键窗口内时只显示按键响应。按 Esc 返回编辑。":L"点击图中按键设置动作。示意图区内可以直接测试。");break;
     case CLEAR:{
         ZeroMemory(&unknown,sizeof unknown);
         if(shown)ZeroMemory(&dev[shown].meter,sizeof(Meter));
@@ -295,6 +300,10 @@ static LRESULT CALLBACK proc(HWND w,UINT m,WPARAM wp,LPARAM lp) {
             if(hit>=0 && !testButton(hit)){SetCursor(LoadCursorW(NULL,IDC_HAND));return TRUE;}
         }
         break;
+    case TEST_SIGNAL:
+        if(wp<COUNT && selected && (testOnly || lp))testEvent(selected,(int)wp,(BOOL)lp,TRUE);
+        if(!testOnly && !testSwallowed)refresh();
+        return 0;
     case THUMB_READY:thumbReady((HANDLE)wp,(DWORD)lp);return 0;
     case WM_INPUT:rawEvent((HRAWINPUT)lp);break;
     case WM_HOTKEY:{
@@ -349,9 +358,10 @@ static LRESULT CALLBACK proc(HWND w,UINT m,WPARAM wp,LPARAM lp) {
             return 0;
         }
         return TRUE;
+    case WM_APPCOMMAND:if(testOnly)return TRUE;break;
     case WM_CONTEXTMENU:return 0;
     case WM_ERASEBKGND:return 1;
-    case WM_SHOWWINDOW:if(!wp)freeGraphic();break;
+    case WM_SHOWWINDOW:if(!wp)freeGraphic();PostMessageW(w,GESTURE_SYNC,0,0);break;
     case WM_CTLCOLORBTN:return (LRESULT)GetStockObject(NULL_BRUSH);
     case WM_PAINT:{
         PAINTSTRUCT ps;HDC dc=BeginPaint(w,&ps);
@@ -372,7 +382,18 @@ static LRESULT CALLBACK proc(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         else if(HIWORD(wp)==BN_CLICKED)command(LOWORD(wp));
         return 0;
     case OPEN:show();return 0;
+    case GESTURE_SYNC:
+        if(!lp)gestureSync();
+        else if(selected && directSides && dev[selected].thumb.source==(HANDLE)wp){
+            if(!choice[selected] && !model[selected] && !pendingSource && !arranging && drawer<0){
+                model[selected]=M720;shape[selected]=2;fillPreset(selected);
+                update(L"已识别 M720。顶键仅切换滚轮模式。");
+            }
+            if(learning && !pendingSource)hint(L"M720 拇指键已就绪，请按下手势键。");
+        }
+        return 0;
     case WM_ACTIVATE:
+        PostMessageW(w,GESTURE_SYNC,0,0);
         if(LOWORD(wp)==WA_INACTIVE){
             for(int d=1;d<SLOTS;d++)if(dev[d].handle){
                 if(!extraRaw){ext[d].raw=0;for(unsigned i=0;i<ext[d].layout.n;i++)
@@ -385,6 +406,7 @@ static LRESULT CALLBACK proc(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         if(LOWORD(wp)==WA_INACTIVE && record>=0){cancel();update(L"已取消录制。");}
         break;
     case WM_TIMER:
+        if(wp==11){KillTimer(w,11);gestureSync();return 0;}
         if(wp==10){accessTick();return 0;}
         if(wp==9){startOptions(TRUE);return 0;}
         if(wp==8){optionsTick();return 0;}
@@ -426,11 +448,14 @@ static LRESULT CALLBACK proc(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         }
         return 0;
     case WM_POWERBROADCAST:
+#ifndef MOUSELITE_TEST
+        if(wp==PBT_APMRESUMEAUTOMATIC && gesture.thread)SetEvent(gesture.wake);
+#endif
         if(wp==PBT_APMSUSPEND){countPending=0;KillTimer(w,2);for(int d=0;d<SLOTS;d++)dropDevice(d);}
         if(wp==PBT_APMRESUMEAUTOMATIC)SetTimer(w,4,300,NULL);
         return TRUE;
     case WM_CLOSE:command(HIDE);return 0;
-    case WM_ENDSESSION:if(wp)releaseAll();return 0;
+    case WM_ENDSESSION:if(wp){quitting=TRUE;gestureSync();releaseAll();}return 0;
     case WM_DESTROY:
         quitting=TRUE;countPending=0;until=0;freeGraphic();
         closeAccess();optionsClear();stopRelay();stopAux();syncExtras();

@@ -5,9 +5,10 @@ static int shape[SLOTS];
 static WCHAR styleFile[MAX_PATH+70];
 static const LPCWSTR shapes[]={L"标准五键",L"五键＋顶键",L"拇指扩展",L"侧键阵列"};
 static LPCWSTR styleKey(int d){return dev[d].key;}
+#include "models.h"
 static void loadStyle(int d){
     unsigned n=GetPrivateProfileIntW(L"layouts",styleKey(d),99,styleFile);
-    shape[d]=n<ARRAYSIZE(shapes)?(int)n:0;
+    readModel(d,n);
     dev[d].wheelFlip=GetPrivateProfileIntW(L"wheelDirection",styleKey(d),0,styleFile)&3;
 }
 static void setWheelDirection(int id){
@@ -39,11 +40,8 @@ static HMENU wheelMenu(int d){
 }
 static void chooseStyle(int n){
     if(!selected || n<0 || n>= (int)ARRAYSIZE(shapes))return;
-    WCHAR v[2]={(WCHAR)('0'+n),0};
-    if(!WritePrivateProfileStringW(L"layouts",styleKey(selected),v,styleFile)){
-        update(L"布局保存失败，请检查配置目录。");return;
-    }
-    shape[selected]=n;
+    if(!writeLayoutCode(selected,n+4))return;
+    readModel(selected,n+4);focusExtra=-1;
     update(!n?L"前进和后退按钮可分别设置。":L"按下实体扩展键，左键选位置，右键点击标记设置动作。");
 }
 static void pickDevice(int d){
@@ -62,7 +60,7 @@ static void restoreSelection(void){
 }
 static int settingsMenu(void){
     HMENU m=CreatePopupMenu();
-    AppendMenuW(m,MF_STRING|(selected?0:MF_GRAYED),RENAME_MOUSE,L"修改鼠标名称…");
+    if(selected && !testOnly)AppendMenuW(m,MF_POPUP,(UINT_PTR)modelMenu(selected),L"鼠标布局");
     if(selected && !testOnly)AppendMenuW(m,MF_STRING,DETECT,L"识别按键");
     if(selected && !testOnly)AppendMenuW(m,MF_POPUP,(UINT_PTR)wheelMenu(selected),L"滚轮方向");
     if(channelCount || dev[selected].logiPid)AppendMenuW(m,MF_STRING,RELAY,relayKey[0] && selected && !lstrcmpW(relayKey,dev[selected].key)?L"罗技转接设置…":L"罗技兼容…");

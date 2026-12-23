@@ -7,10 +7,24 @@ static void button(int id,LPCWSTR text,int x,int y,int width,int height) {
         px(x),px(y),px(width),px(height),window,(HMENU)(INT_PTR)id,GetModuleHandleW(NULL),NULL);
     SendMessageW(child[id],WM_SETFONT,(WPARAM)font,0);
 }
+// The arrow opens the device list immediately. The name owns double click.
+static WNDPROC deviceProc;
+static LRESULT CALLBACK deviceNameProc(HWND w,UINT m,WPARAM wp,LPARAM lp){
+    if(m==BM_CLICK && IsWindowEnabled(w)){command(DEVICE);return 0;}
+    if(selected && (m==WM_LBUTTONDOWN || m==WM_LBUTTONDBLCLK)){
+        RECT r;GetClientRect(w,&r);
+        if((SHORT)LOWORD(lp)<r.right-px(30)){
+            if(m==WM_LBUTTONDBLCLK && !testOnly && !arranging)command(RENAME_MOUSE);
+            return 0;
+        }
+    }
+    return CallWindowProcW(deviceProc,w,m,wp,lp);
+}
 static void buildView(void) {
     font=makeFont(14,400);bold=makeFont(15,400);small=makeFont(12,400);title=makeFont(24,600);
-    captionFont=makeFont(12,400);
+
     button(DEVICE,L"",44,18,410,58);
+    deviceProc=(WNDPROC)SetWindowLongPtrW(child[DEVICE],GWLP_WNDPROC,(LONG_PTR)deviceNameProc);
     button(CLEAR,L"清除标记",807,27,94,40);
     button(TEST,L"仅测试",910,27,82,40);
     button(MORE,L"更多设置",1116,25,48,44);
@@ -266,7 +280,7 @@ static void extraLabel(int i,WCHAR *name,WCHAR *desc){
     Layout *v=&ext[shown].layout;
     Binding b=v->items[i];
     if(v->badges[i].name[0])lstrcpyW(name,v->badges[i].name);
-    else if(preferredSlot(b.source)==1)lstrcpyW(name,L"拇指按钮");
+    else if(preferredSlot(b.source)==1 || (fixedMode() && b.source==M720_SOURCE))lstrcpyW(name,L"拇指按钮");
     else if(preferredSlot(b.source)==0)lstrcpyW(name,L"顶部按钮");
     else if((b.source&SOURCE_MASK)==LOGIKEY)sourceName(b.source,name);
     else wsprintfW(name,L"扩展键 %d",i+1);
@@ -298,7 +312,7 @@ static void paint(HDC dc){
     if(arranging){
         WCHAR s[96];wsprintfW(s,L"已选 E%d   %s     ·     拖动调整位置，双击改名",pick+1,draft.badges[pick].name);
         textAt(dc,rect(166,601,860,36),s,font,BLUE,DT_CENTER);
-    }else if(testOnly)textAt(dc,rect(286,601,620,40),L"仅测试已开启，按 Esc 恢复编辑",font,BLUE,DT_CENTER);
+    }else if(testOnly)textAt(dc,rect(286,601,620,40),L"仅显示按键响应   ·   Esc 恢复编辑",font,BLUE,DT_CENTER);
     else hoverText(dc);
     COLORREF c=paused?RGB(183,112,21):SUCCESS;
     box(dc,rect(45,772,7,7),c,c,5);

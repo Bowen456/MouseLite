@@ -20,7 +20,13 @@ static void rebuild(void){
         for(int i=0;i<COUNT;i++)if(!testButton(i) && dev[d].vals[i])mask|=1u<<i;
     }
 }
+static BOOL overApp(POINT p){
+    if(!IsWindowVisible(window) || IsIconic(window))return FALSE;
+    HWND target=WindowFromPoint(p);
+    return target==window || (target && IsChild(window,target));
+}
 static BOOL inside(POINT p){
+    if(testOnly)return overApp(p);
     if(!IsWindowVisible(window) || IsIconic(window))return FALSE;
     POINT client=p; ScreenToClient(window,&client);
     return PtInRect(&pad,client) && WindowFromPoint(p)==window;
@@ -193,9 +199,23 @@ static int signalState(const Meter *m,int i,ULONGLONG now){
     if((m->pressed&(1u<<i)) || m->flash[i]>now)return TRIGGERED;
     return m->completed&(1u<<i)?VERIFIED:UNTESTED;
 }
+#define TEST_SIGNAL (WM_APP+14)
+static unsigned testSwallowed;
 static LRESULT CALLBACK mouse(int code,WPARAM w,LPARAM l) {
     if(code==HC_ACTION && w!=WM_MOUSEMOVE && w!=WM_LBUTTONDOWN && w!=WM_LBUTTONUP && w!=WM_RBUTTONDOWN && w!=WM_RBUTTONUP) {
         MSLLHOOKSTRUCT *p=(MSLLHOOKSTRUCT*)l;
+        int key=source((UINT)w,p->mouseData);
+        if(key>=0 && !testButton(key) && p->dwExtraInfo!=OUTPUT_TAG){
+            BOOL up=isUp((UINT)w);
+            unsigned bit=1u<<key;
+            if((up && (testSwallowed&bit)) || (!up && testOnly && overApp(p->pt))){
+                if(key<4){
+                    if(up)testSwallowed&=~bit;
+                    else testSwallowed|=bit;
+                }
+                PostMessageW(window,TEST_SIGNAL,key,up);return 1;
+            }
+        }
         if((w==WM_MOUSEHWHEEL || w==WM_MOUSEWHEEL) && localWheel(p->pt))return CallNextHookEx(NULL,code,w,l);
         if(w==WM_MOUSEHWHEEL && (p->flags&LLMHF_INJECTED) && p->dwExtraInfo!=OUTPUT_TAG){
             int i=source((UINT)w,p->mouseData);

@@ -1,5 +1,4 @@
-// Passive button notifications. Thumb wheel discovery only queries
-// feature metadata and status. No diversion or profile changes.
+// Receiver input. See gesture.h for temporary M720 D0 reporting.
 typedef struct {HANDLE source;int mouse;} Channel;
 static Channel channels[2*SLOTS];
 static int channelCount;

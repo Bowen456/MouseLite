@@ -52,7 +52,7 @@ static int hitHome(POINT pt){
         }
     }
     int x=logicalX(pt.x),y=logicalY(pt.y);
-    unsigned available=pendingSource?freeSlots(b):0;
+    unsigned available=pendingSource || (model[shown] && shape[shown]==1 && !learning)?freeSlots(b):0;
     for(int j=0;j<slotCount();j++)if(available&(1u<<j)){
         POINT p=slotPoint(j);
         if(abs(x-p.x)<=11 && abs(y-p.y)<=11)return PLUS_LINK+j;
@@ -62,11 +62,14 @@ static int hitHome(POINT pt){
         const Geometry *g=models+shape[shown];
         if(abs(x-p.x)<=g->sideW+1 && abs(y-p.y)<=g->sideH+1)return i;
     }
-    for(int i=0;i<4;i++)if(abs(x-arrows[i].x)<=12 && abs(y-arrows[i].y)<=12)return 4+i;
+    for(int i=0;i<(horizontalLayout()?4:2);i++)if(abs(x-arrows[i].x)<=12 && abs(y-arrows[i].y)<=12)return 4+i;
     if(abs(x-254)<=13 && y>=221 && y<=255)return 2;
     return keyAt(shape[shown],x,y);
 }
 static void choosePosition(POINT pt){
+    if(fixedMode() && abs(logicalX(pt.x)-254)<21 && abs(logicalY(pt.y)-295)<21){
+        hint(L"此处是 M720 的机械滚轮切换键，不能改绑。");return;
+    }
     int key=hitHome(pt);
     POINT spot={logicalX(pt.x),logicalY(pt.y)};
     if(key>=PLUS_LINK)spot=slotPoint(key-PLUS_LINK);
@@ -95,6 +98,7 @@ static void hoverText(HDC dc){
         sourceName(pendingSource,src);
         wsprintfW(msg,slotCount()?L"已识别 %s    ·    左键点击空白处或 ＋ 选择位置":L"已识别 %s    ·    左键点击空白处选择位置",src);s=msg;
     }else if(learning)s=L"按下要学习的扩展键，Esc 取消";
+    else if(k<0 && fixedMode())s=L"M720   ·   顶键仅切换滚轮模式";
     else if(k>=3 && k<KEYS){
         linkText(k,action);wsprintfW(msg,L"%s   ·   %s",k==LEFT_TEST?L"左键":names[k],action);s=msg;
     }
@@ -120,6 +124,9 @@ static void extensions(void){
 static void homePress(int key){
     if(testButton(key)){if(until || record>=0 || learning){cancel();update(L"已取消。");return;}hint(key==LEFT_TEST?L"左键保留单击功能。":L"右键保留系统快捷菜单。");return;}
     if(key==EXTRA_LINK){extensions();return;}
+    if(key==PLUS_LINK && model[shown] && shape[shown]==1){
+        command(LEARN);hint(L"请按下顶键。若鼠标未上报信号，可在厂商软件里将它设为独立快捷键。");return;
+    }
     if(key>=KEYS){
         int i=key-KEYS;
         if(i>=(int)ext[selected].layout.n)return;
@@ -139,7 +146,7 @@ static void homeCanvas(HDC dc){
     unsigned slots=!arranging?freeSlots(b):0;
     int hover=drawer>=0?(drawer<COUNT?drawer:KEYS+drawer-COUNT):homeHover;
     static int prev[KEYS+8];
-    int cache[KEYS+8]={shape[shown],0,slots,hover,maskOn,testOnly,(int)pendingSource,0};
+    int cache[KEYS+8]={shape[shown],model[shown],slots,hover,maskOn,testOnly,(int)pendingSource,0};
     memcpy(cache+8,state,sizeof state);
     if(!graphic || memcmp(prev,cache,sizeof cache)){
         HDC g=CreateCompatibleDC(dc);

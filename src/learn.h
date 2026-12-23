@@ -13,6 +13,7 @@ static void editCommand(int id);
 static void renameExtra(int i);
 typedef struct {
     Layout layout;
+    BOOL presetOnly,savedLayout;
     DWORD raw,held,hot;
     unsigned logi[4],logiGroup;
 } Extension;
@@ -75,7 +76,7 @@ static BOOL saveLayout(int d,Layout *v){
     DWORD bytes=0;BOOL ok=WriteFile(f,v,sizeof *v,&bytes,NULL);
     CloseHandle(f);
     if(!ok || bytes!=sizeof *v || !MoveFileExW(temp,name,MOVEFILE_REPLACE_EXISTING))return FALSE;
-    ext[d].layout=*v;return TRUE;
+    ext[d].layout=*v;ext[d].presetOnly=FALSE;ext[d].savedLayout=TRUE;return TRUE;
 }
 static void loadLayout(int d){
     ZeroMemory(&ext[d],sizeof ext[d]);
@@ -94,7 +95,7 @@ static void loadLayout(int d){
         for(unsigned j=0;j<i;j++)if(v.items[j].source==id)return;
         v.badges[i].name[16]=0;
     }
-    ext[d].layout=v;
+    ext[d].layout=v;ext[d].savedLayout=TRUE;
 }
 static void detachKeys(int d){
     for(int i=0;i<EXTRA_MAX;i++)if(ext[d].hot&(1u<<i)){
@@ -162,6 +163,10 @@ static void extraEvent(int d,unsigned id,BOOL up,BOOL zone){
     }
     BOOL learnHere=drawer<0 && record<0 && (learning || zone) && !up && (testing || GetForegroundWindow()==window);
     int i=findSource(d,id);BOOL added=i<0;
+    if(testOnly && zone && !learning && !added){
+        if(up)ext[d].held&=~(1u<<i);
+        testEvent(d,KEYS+i,up,TRUE);return;
+    }
     if(arranging && zone && !up){
         if(!added && d==shown && drag<0){pick=i;selectionChanged();testEvent(d,KEYS+i,FALSE,TRUE);}
         return;

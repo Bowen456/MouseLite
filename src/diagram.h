@@ -38,9 +38,10 @@ static int logicalY(int y){return 302+MulDiv(y-px(372),384,dpi*7);}
 static const POINT arrows[]={{254,210},{254,266},{228,238},{280,238}};
 static int slotCount(void){
     const int counts[]={0,1,2,8};
-    return counts[shape[shown]];
+    return fixedMode()?1:counts[shape[shown]];
 }
 static POINT slotPoint(int i){
+    if(fixedMode())return (POINT){185,342};
     if(!i)return (POINT){254,296};
     if(shape[shown]!=3)return (POINT){185,342};
     const POINT grid[]={{188,270},{212,270},{188,296},{212,296},{164,322},{188,322},{212,322}};
@@ -183,8 +184,10 @@ static void drawShell(HDC g,int n,const int *s,int hover,BOOL mini){
         const POINT palm[]={{200,255},{220,248},{259,258},{279,260},
             {316,270},{323,283},{328,294},{350,448},{199,452},{200,255}};
         CURVE(g,palm,FALSE);shapeV(g,RGB(67,70,76),RGB(53,55,61),1);
-        pillV(g,187,243,200,254,5,rim,seam);
-        for(int j=0;j<4;j++)lineV(g,RGB(155,160,165),1,190+j*2,245,190+j*2,252);
+        if(!fixedMode() || mini){
+            pillV(g,187,243,200,254,5,rim,seam);
+            for(int j=0;j<4;j++)lineV(g,RGB(155,160,165),1,190+j*2,245,190+j*2,252);
+        }
     }else{
         const POINT flank[]={{309,223},{335,234},{348,295},{344,318},
             {340,350},{327,347},{321,352},{317,341},{315,314},{304,305}};
@@ -282,14 +285,19 @@ static void finishShell(DWORD *pixels,int model){
 static int preferredSlot(unsigned source);
 static void drawMouse(HDC g,int n,const int *s,unsigned slots,int hover,BOOL mini){
     if(mini)drawShell(g,n,s,hover,TRUE);
-    if(!mini && n==2 && (s[6] || s[7])){
+    if(!mini && fixedMode()){
+        pillV(g,245,284,263,306,5,RGB(33,35,41),RGB(19,20,22));
+        pillV(g,248,287,260,301,4,RGB(67,70,76),RGB(78,81,91));
+        lineV(g,RGB(170,174,182),1,251,294,257,294);
+    }
+    if(!mini && !fixedMode() && n==2 && (s[6] || s[7])){
         int state=max(s[6],s[7]);
         if(s[6]==TRIGGERED || s[7]==TRIGGERED)state=TRIGGERED;
         pillV(g,187,243,200,254,5,inkFor(state),inkFor(state));
         for(int j=0;j<4;j++)lineV(g,WHITE,1,190+j*2,245,190+j*2,252);
     }
     if(!mini){
-    for(int i=0;i<4;i++){
+    for(int i=0;i<(horizontalLayout()?4:2);i++){
         int x=arrows[i].x,y=arrows[i].y,dx=(x-254)/26,dy=(y-238)/28;
         int state=s[4+i];COLORREF c=state?inkFor(state):WHITE;
         if(state || hover==4+i)dotV(g,x,y,8,state?c:BLUE);
